@@ -1,52 +1,34 @@
-name: NTop CI
+name: CI Build
 
-# Trigger on every master branch push and pull request
 on:
-  push:
-    branches:
-      - master
-  # Allows you to run this workflow manually from the Actions tab
+  pull_request:
+    branches: [master]
   workflow_dispatch:
 
 jobs:
   build:
     runs-on: windows-latest
 
+    strategy:
+      matrix:
+        arch: [x64, ARM64]
+
     steps:
       - name: Checkout
-        uses: actions/checkout@v2
+        uses: actions/checkout@v4
 
-      - name: Run CMake
-        run: cmake -DCMAKE_BUILD_TYPE=Release .
+      - name: Configure CMake
+        run: cmake -A ${{ matrix.arch }} -B build-${{ matrix.arch }} -DCMAKE_BUILD_TYPE=Release .
 
-      - name: Run Build
-        run: cmake --build . --config Release
+      - name: Build
+        run: cmake --build build-${{ matrix.arch }} --config Release
 
-      - name: Set version
-        id: set_version
-        run: echo "VERSION=v0.3.$((${{ github.run_number }} + 4))" >> $GITHUB_ENV
-        shell: bash
+      - name: Package output (ZIP)
+        run: |
+          powershell -Command "Compress-Archive -Path build-${{ matrix.arch }}/Release/* -DestinationPath ntop-${{ matrix.arch }}.zip"
 
-      - name: create release
-        id: create_release
-        uses: actions/create-release@v1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
         with:
-          tag_name: ${{ env.VERSION }}
-          release_name: ${{ env.VERSION }}
-          body: |
-            ${{ github.event.head_commit.message }}
-          draft: false
-          prerelease: false
-
-      - name: Upload release asset
-        id: upload-release-asset
-        uses: actions/upload-release-asset@v1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          upload_url: ${{ steps.create_release.outputs.upload_url }}
-          asset_path: .\Release\NTop.exe
-          asset_name: NTop.exe
-          asset_content_type: application/vnd.microsoft.portable-executable
+          name: ntop-${{ matrix.arch }}
+          path: ntop-${{ matrix.arch }}.zip
