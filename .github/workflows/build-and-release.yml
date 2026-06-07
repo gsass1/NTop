@@ -1,53 +1,93 @@
 name: Build and Release
 
 on:
-  pull_request:
-    branches: [master]
-
-  push:
-    tags:
-      - "v*"
-
   workflow_dispatch:
 
 permissions:
   contents: write
 
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
 jobs:
   build:
-    runs-on: windows-latest
+    runs-on: windows-2025
 
     strategy:
       matrix:
-        arch: [x64, ARM64]
+        arch: [Win32, x64, ARM64]
 
     steps:
+      # 1️⃣ Checkout source
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
+      # 2️⃣ Configure CMake
       - name: Configure CMake
-        run: cmake -A ${{ matrix.arch }} -B build-${{ matrix.arch }} .
-
-      - name: Build
-        run: cmake --build build-${{ matrix.arch }} --config Release
-
-      - name: Package (ZIP)
         shell: pwsh
         run: |
-          Compress-Archive `
-            -Path build-${{ matrix.arch }}/Release/* `
-            -DestinationPath ntop-${{ matrix.arch }}.zip
+          cmake -S . -B build-${{ matrix.arch }} -A ${{ matrix.arch }}
 
-      - name: Upload build artifact (for debugging)
-        uses: actions/upload-artifact@v4
+      # 3️⃣ Build
+      - name: Build
+        shell: pwsh
+        run: |
+          cmake --build build-${{ matrix.arch }} --config Release
+
+      # 4️⃣ Package (ZIP)
+      - name: Package
+        shell: pwsh
+        run: |
+          $out = "ntop-${{ matrix.arch }}.zip"
+
+          if (Test-Path $out) {
+            Remove-Item $out -Force
+          }
+
+          Compress-Archive `
+            -Path "build-${{ matrix.arch }}\Release\*" `
+            -DestinationPath $out
+
+      # 5️⃣ Upload artifact
+      - name: Upload artifact
+        uses: actions/upload-artifact@v5
         with:
           name: ntop-${{ matrix.arch }}
           path: ntop-${{ matrix.arch }}.zip
+          if-no-files-found: error
 
-      - name: Upload release assets (only on tags)
-        if: startsWith(github.ref, 'refs/tags/')
+
+  release:
+    runs-on: windows-2025
+    needs: build
+
+    steps:
+      # 1️⃣ Checkout (required for release action metadata)
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      # 2️⃣ Download artifacts
+      - name: Download artifacts
+        uses: actions/download-artifact@v5
+        with:
+          path: ./artifacts
+          merge-multiple: true
+
+      # 3️⃣ Create GitHub Release + upload assets
+      - name: Release
         uses: softprops/action-gh-release@v2
         with:
-          files: ntop-${{ matrix.arch }}.zip
+          tag_name: v1.0.${{ github.run_number }}
+          name: Build v1.0.${{ github.run_number }}
+          body: |
+            Manual build release:
+            - Windows x86 (Win32)
+            - Windows x64
+            - Windows ARM64
+
+          files: |
+            ./artifacts/ntop-Win32.zip
+            ./artifacts/ntop-x64.zip
+            ./artifacts/ntop-ARM64.zip
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
